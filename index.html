@@ -204,7 +204,18 @@
   </main>
 </div>
 
-<!-- No build tool needed — all dependencies from CDN -->
+<!-- No build tool needed — all dependencies from CDN.
+     The import map lets the browser resolve the bare "three" specifier that
+     Three.js addons (e.g. OrbitControls) import internally, and guarantees a
+     SINGLE shared THREE instance across the app and its addons. -->
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.152.2/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.152.2/examples/jsm/"
+  }
+}
+</script>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>

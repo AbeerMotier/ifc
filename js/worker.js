@@ -18,10 +18,15 @@
  */
 
 /* global WebIFC */
-importScripts('https://cdn.jsdelivr.net/npm/web-ifc@0.0.51/web-ifc-api-iife.js');
+// Local web-ifc (no CDN). Paths are resolved relative to THIS worker's URL
+// (js/worker.js), so "../libs/..." points at the project-root /libs/ folder.
+// Files are vendored from web-ifc@0.0.57 — the IIFE build + matching .wasm.
+importScripts('../libs/web-ifc/web-ifc-api-iife.js');
 
 // ─── Config ───────────────────────────────────────────────────────────────────
-const WASM_CDN  = 'https://cdn.jsdelivr.net/npm/web-ifc@0.0.51/';
+// Directory that contains web-ifc.wasm (and web-ifc-mt.wasm). Also relative to
+// the worker URL. web-ifc's locateFile() prepends this to the wasm filename.
+const WASM_PATH = '../libs/web-ifc/';
 const BATCH_SZ  = 100;  // placed geometries per batch message
 const STRIDE    = 6;    // web-ifc vertex layout: [x,y,z, nx,ny,nz]
 
@@ -88,7 +93,7 @@ self.onmessage = async ({ data }) => {
 // ─── INIT ─────────────────────────────────────────────────────────────────────
 async function handleInit() {
   api = new WebIFC.IfcAPI();
-  api.SetWasmPath(WASM_CDN);
+  api.SetWasmPath(WASM_PATH);
   await api.Init();
   emit('READY', {});
 }

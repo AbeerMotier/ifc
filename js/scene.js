@@ -2,8 +2,8 @@
  * scene.js — Three.js scene, camera, lighting, controls, and interaction.
  * Designed for BIM-scale models (metres, possibly thousands of elements).
  */
-import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.152.2/build/three.module.js';
-import { OrbitControls } from 'https://cdn.jsdelivr.net/npm/three@0.152.2/examples/jsm/controls/OrbitControls.js';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 export class IFCScene {
   /** @param {HTMLCanvasElement} canvas */

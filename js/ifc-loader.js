@@ -8,7 +8,7 @@
  *   • Provide on-demand element property lookup (via worker GET_PROPS)
  *   • Track category → Set<expressID> for filter visibility
  */
-import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.152.2/build/three.module.js';
+import * as THREE from 'three';
 
 // UI-facing colour assigned to each category label in the filter panel.
 // These are display colours only; actual mesh shading uses IFC-embedded colour.
