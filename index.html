@@ -3,129 +3,208 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>IFC Viewer</title>
+  <title>IFC Viewer — BIM Web Viewer</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div id="app">
+<div id="app">
 
-    <!-- ── Sidebar ── -->
-    <aside id="sidebar">
-      <div class="sidebar-header">
-        <div class="logo">
-          <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
-            <rect x="2" y="14" width="10" height="12" rx="1" fill="#4f9eff"/>
-            <rect x="14" y="8"  width="12" height="18" rx="1" fill="#7b5ea7"/>
-            <rect x="2"  y="2"  width="10" height="10" rx="1" fill="#3dd68c"/>
-          </svg>
-          <h1>IFC Viewer</h1>
-        </div>
-        <p class="subtitle">BIM Model Viewer</p>
-      </div>
+  <!-- ═══════════════════════ SIDEBAR ════════════════════════════ -->
+  <aside id="sidebar">
 
-      <!-- Upload -->
-      <section class="panel-section">
-        <label class="upload-btn" for="file-input">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-               stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-            <polyline points="17 8 12 3 7 8"/>
-            <line x1="12" y1="3" x2="12" y2="15"/>
-          </svg>
-          Upload IFC File
-        </label>
-        <input type="file" id="file-input" accept=".ifc" />
-        <div id="file-name" class="file-name">No file selected</div>
-      </section>
-
-      <!-- Metadata -->
-      <section class="panel-section" id="metadata-section" hidden>
-        <h3 class="section-title">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-               stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/>
-            <line x1="12" y1="16" x2="12.01" y2="16"/>
-          </svg>
-          Project Info
-        </h3>
-        <div id="metadata-content" class="metadata-grid"></div>
-      </section>
-
-      <!-- Element Filters -->
-      <section class="panel-section" id="filter-section" hidden>
-        <h3 class="section-title">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-               stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>
-          </svg>
-          Element Filters
-        </h3>
-        <div id="filter-controls" class="filter-list"></div>
-      </section>
-
-      <!-- Selection Details -->
-      <section class="panel-section" id="selection-section" hidden>
-        <h3 class="section-title">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-               stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M1 6v16l7-4 8 4 7-4V2l-7 4-8-4-7 4z"/>
-            <line x1="8" y1="2"  x2="8"  y2="18"/>
-            <line x1="16" y1="6" x2="16" y2="22"/>
-          </svg>
-          Selected Element
-        </h3>
-        <div id="selection-info" class="selection-info"></div>
-        <button id="deselect-btn" class="btn-secondary">Clear Selection</button>
-      </section>
-    </aside>
-
-    <!-- ── 3D Viewer ── -->
-    <main id="viewer-container">
-      <canvas id="three-canvas"></canvas>
-
-      <!-- Loading overlay -->
-      <div id="loading-overlay" hidden>
-        <div class="loading-card">
-          <div class="spinner"></div>
-          <p id="loading-text">Initializing WASM engine…</p>
-          <div class="progress-track">
-            <div id="progress-fill" class="progress-fill" style="width:0%"></div>
-          </div>
-          <p id="loading-sub" class="loading-sub"></p>
-        </div>
-      </div>
-
-      <!-- Error toast -->
-      <div id="error-toast" class="error-toast" hidden>
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="10"/>
-          <line x1="12" y1="8" x2="12" y2="12"/>
-          <line x1="12" y1="16" x2="12.01" y2="16"/>
+    <!-- Branding & Upload -->
+    <div class="sidebar-header">
+      <div class="logo">
+        <svg width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true">
+          <rect x="1"  y="13" width="10" height="12" rx="1.5" fill="#4f9eff"/>
+          <rect x="13" y="7"  width="12" height="18" rx="1.5" fill="#7b5ea7"/>
+          <rect x="1"  y="1"  width="10" height="10" rx="1.5" fill="#3dd68c"/>
         </svg>
-        <span id="error-message"></span>
-        <button id="error-close">✕</button>
+        <h1>IFC Viewer</h1>
       </div>
+      <p class="tagline">BIM Web Viewer · IFC 2x3 &amp; IFC 4</p>
 
-      <!-- Controls hint -->
-      <div id="controls-hint">
-        Orbit: left drag &nbsp;|&nbsp; Pan: right drag &nbsp;|&nbsp;
-        Zoom: scroll &nbsp;|&nbsp; Select: click
+      <label class="upload-btn" for="file-input">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+        </svg>
+        Upload IFC File
+      </label>
+      <input type="file" id="file-input" accept=".ifc" />
+      <div id="file-name" class="file-name">No file selected</div>
+    </div>
+
+    <!-- ── Project Info ── -->
+    <section class="panel-section collapsible" id="metadata-section" hidden>
+      <h3 class="section-title collapsible-header">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"/>
+          <line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+        </svg>
+        Project Info
+        <svg class="chevron" width="12" height="12" viewBox="0 0 24 24" fill="none"
+             stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+          <polyline points="6 9 12 15 18 9"/>
+        </svg>
+      </h3>
+      <div class="section-body">
+        <div id="metadata-content" class="meta-grid"></div>
       </div>
+    </section>
 
-      <!-- Stats overlay -->
-      <div id="stats-overlay" hidden>
-        <span id="stats-fps">0 fps</span>
-        <span id="stats-meshes">0 meshes</span>
+    <!-- ── Building Storeys ── -->
+    <section class="panel-section collapsible" id="storey-section" hidden>
+      <h3 class="section-title collapsible-header">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+          <polyline points="9 22 9 12 15 12 15 22"/>
+        </svg>
+        Building Storeys
+        <svg class="chevron" width="12" height="12" viewBox="0 0 24 24" fill="none"
+             stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+          <polyline points="6 9 12 15 18 9"/>
+        </svg>
+      </h3>
+      <div class="section-body">
+        <div id="storey-list" class="storey-list"></div>
       </div>
-    </main>
+    </section>
 
-  </div>
+    <!-- ── Explode View ── -->
+    <section class="panel-section collapsible">
+      <h3 class="section-title collapsible-header">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+        </svg>
+        Explode View
+        <svg class="chevron" width="12" height="12" viewBox="0 0 24 24" fill="none"
+             stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+          <polyline points="6 9 12 15 18 9"/>
+        </svg>
+      </h3>
+      <div class="section-body">
+        <div class="explode-row">
+          <input type="range" id="explode-slider" min="0" max="1" step="0.01" value="0" />
+          <span id="explode-val" class="explode-val">0%</span>
+        </div>
+        <p class="hint-text">Drag to separate elements from the model centroid.</p>
+      </div>
+    </section>
 
-  <!-- web-ifc IIFE build — exposes window.WebIFC -->
-  <script src="https://cdn.jsdelivr.net/npm/web-ifc@0.0.51/web-ifc-api-iife.js"></script>
+    <!-- ── Element Filters ── -->
+    <section class="panel-section collapsible" id="filter-section" hidden>
+      <h3 class="section-title collapsible-header">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>
+        </svg>
+        Element Types
+        <svg class="chevron" width="12" height="12" viewBox="0 0 24 24" fill="none"
+             stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+          <polyline points="6 9 12 15 18 9"/>
+        </svg>
+      </h3>
+      <div class="section-body">
+        <div id="filter-controls" class="filter-list"></div>
+      </div>
+    </section>
 
-  <!-- Application entry (ES module) -->
-  <script type="module" src="js/app.js"></script>
+    <!-- ── Selected Element ── -->
+    <section class="panel-section" id="selection-section" hidden>
+      <h3 class="section-title">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M1 6v16l7-4 8 4 7-4V2l-7 4-8-4-7 4z"/>
+          <line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/>
+        </svg>
+        Selected Element
+      </h3>
+      <div class="section-body">
+        <div id="selection-content"></div>
+        <button id="deselect-btn" class="btn-ghost">Clear Selection</button>
+      </div>
+    </section>
+
+  </aside>
+
+  <!-- ═══════════════════════ MAIN VIEWER ═══════════════════════ -->
+  <main id="viewer-container">
+
+    <!-- Top toolbar -->
+    <div id="toolbar">
+      <div class="toolbar-group">
+        <button id="btn-fit" class="tool-btn" title="Fit all elements in view">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+          </svg>
+          Fit
+        </button>
+        <div class="toolbar-sep"></div>
+        <button id="btn-front" class="tool-btn" title="Front view">Front</button>
+        <button id="btn-top"   class="tool-btn" title="Top (plan) view">Top</button>
+        <button id="btn-right" class="tool-btn" title="Right view">Right</button>
+        <button id="btn-iso"   class="tool-btn" title="Isometric view">Iso</button>
+      </div>
+      <div class="toolbar-group">
+        <button id="btn-wireframe"  class="tool-btn toggle" title="Toggle wireframe overlay">Wireframe</button>
+        <div class="toolbar-sep"></div>
+        <button id="btn-screenshot" class="tool-btn" title="Save PNG screenshot">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+            <circle cx="12" cy="13" r="4"/>
+          </svg>
+          Screenshot
+        </button>
+      </div>
+    </div>
+
+    <!-- 3D Canvas -->
+    <canvas id="three-canvas"></canvas>
+
+    <!-- Loading overlay -->
+    <div id="loading-overlay" hidden>
+      <div class="loading-card">
+        <div class="spinner"></div>
+        <p id="loading-text">Initializing…</p>
+        <div class="progress-track"><div id="progress-fill" class="progress-fill"></div></div>
+        <p id="loading-sub" class="loading-sub"></p>
+      </div>
+    </div>
+
+    <!-- Error toast -->
+    <div id="error-toast" class="error-toast" hidden>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="10"/>
+        <line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+      </svg>
+      <span id="error-message"></span>
+      <button id="error-close" aria-label="Dismiss">✕</button>
+    </div>
+
+    <!-- Stats overlay -->
+    <div id="stats-overlay" hidden>
+      <span id="stats-fps">0 fps</span>
+      <span id="stats-meshes">0 meshes</span>
+    </div>
+
+    <!-- Controls hint -->
+    <div id="controls-hint">
+      Orbit: left drag &nbsp;·&nbsp; Pan: right drag &nbsp;·&nbsp;
+      Zoom: scroll &nbsp;·&nbsp; Select: click
+    </div>
+
+  </main>
+</div>
+
+<!-- No build tool needed — all dependencies from CDN -->
+<script type="module" src="js/app.js"></script>
 </body>
 </html>

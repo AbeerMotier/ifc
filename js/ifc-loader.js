@@ -1,327 +1,228 @@
 /**
- * ifc-loader.js — Wraps the web-ifc WASM API.
- * Converts raw IFC geometry into Three.js meshes, builds element metadata,
- * and exposes helpers for type-based visibility and element selection info.
+ * ifc-loader.js — Bridge between the Web Worker (WASM) and the Three.js scene.
  *
- * Depends on: window.WebIFC (loaded via web-ifc-api-iife.js script tag)
- *             Three.js (imported below)
+ * Responsibilities:
+ *   • Spawn and communicate with js/worker.js
+ *   • Receive geometry batches → build THREE.Mesh objects
+ *   • Cache materials (shared across all meshes of the same colour)
+ *   • Provide on-demand element property lookup (via worker GET_PROPS)
+ *   • Track category → Set<expressID> for filter visibility
  */
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.152.2/build/three.module.js';
 
-// ── IFC element categories ──────────────────────────────────────────────────
-// Each entry maps a WebIFC type constant name → display info.
-const CATEGORIES = [
-  { key: 'IFCWALL',             label: 'Walls',          color: '#4f9eff' },
-  { key: 'IFCWALLSTANDARDCASE', label: 'Walls',          color: '#4f9eff' },
-  { key: 'IFCSLAB',             label: 'Slabs',          color: '#a0a0c0' },
-  { key: 'IFCCOLUMN',           label: 'Columns',        color: '#e8875a' },
-  { key: 'IFCBEAM',             label: 'Beams',          color: '#c4885a' },
-  { key: 'IFCDOOR',             label: 'Doors',          color: '#f5c842' },
-  { key: 'IFCWINDOW',           label: 'Windows',        color: '#87ceeb' },
-  { key: 'IFCSTAIR',            label: 'Stairs',         color: '#9b8dce' },
-  { key: 'IFCROOF',             label: 'Roofs',          color: '#bd8f5e' },
-  { key: 'IFCRAILING',          label: 'Railings',       color: '#7fc9a1' },
-  { key: 'IFCPLATE',            label: 'Plates',         color: '#c0c0c0' },
-  { key: 'IFCMEMBER',           label: 'Members',        color: '#a0805a' },
-  { key: 'IFCFURNISHINGELEMENT',label: 'Furniture',      color: '#deb887' },
-  { key: 'IFCFLOWSEGMENT',      label: 'Pipes / Ducts',  color: '#3dd68c' },
-  { key: 'IFCSPACE',            label: 'Spaces',         color: '#ffffff' },
-  { key: 'IFCOPENINGELEMENT',   label: 'Openings',       color: '#ffd700' },
-];
+// UI-facing colour assigned to each category label in the filter panel.
+// These are display colours only; actual mesh shading uses IFC-embedded colour.
+export const CATEGORY_COLORS = {
+  'Walls':         '#4f9eff',
+  'Slabs':         '#a0a0c8',
+  'Columns':       '#e8875a',
+  'Beams':         '#c4885a',
+  'Footings':      '#8a7055',
+  'Doors':         '#f5c842',
+  'Windows':       '#87ceeb',
+  'Stairs':        '#9b8dce',
+  'Roofs':         '#bd8f5e',
+  'Railings':      '#7fc9a1',
+  'Plates':        '#c8c8c8',
+  'Members':       '#a0805a',
+  'Coverings':     '#d4b89c',
+  'Curtain Walls': '#6bb8e8',
+  'Spaces':        '#c0e8ff',
+  'MEP':           '#3dd68c',
+  'Furniture':     '#deb887',
+  'Electrical':    '#ffdd44',
+  'Openings':      '#ffd700',
+  'Generic':       '#909090',
+  'Other':         '#666666',
+};
 
-// Interleaved vertex stride: [x, y, z, nx, ny, nz] per vertex
-const VERTEX_STRIDE = 6;
-
-// CDN prefix where web-ifc.wasm is hosted
-const WASM_PATH = 'https://cdn.jsdelivr.net/npm/web-ifc@0.0.51/';
+// IfcSpace gets overridden to a transparent shade regardless of IFC colours.
+const SPACE_COLOR = { r: 0.6, g: 0.88, b: 1.0, a: 0.1 };
 
 export class IFCLoader {
   constructor() {
-    this._api       = null;
-    this._modelID   = null;
-    this._matCache  = new Map();   // colorKey  → THREE.Material
-    this._typeMap   = new Map();   // typeName  → Set<expressID>
-    this._idToType  = new Map();   // expressID → typeName
-    this._idToName  = new Map();   // expressID → string (element Name)
+    this._worker      = null;
+    this._matCache    = new Map();   // colourKey → THREE.Material
+    this._labelToIDs  = new Map();   // label     → Set<expressID>
+
+    // Pending promise for on-demand property requests
+    this._propResolve = null;
   }
 
-  // ── Lifecycle ──────────────────────────────────────────────────────────
+  // ── Worker lifecycle ─────────────────────────────────────────────────────────
 
-  async init() {
-    if (this._api) return;                     // already initialised
-    this._api = new WebIFC.IfcAPI();
-    this._api.SetWasmPath(WASM_PATH);
-    await this._api.Init();
+  /**
+   * Spawn the worker and wait for WASM to initialise.
+   * @returns {Promise<void>}
+   */
+  init() {
+    return new Promise((resolve, reject) => {
+      this._worker = new Worker('./js/worker.js');
+      this._worker.onerror = (e) => reject(new Error(`Worker error: ${e.message}`));
+      this._worker.onmessage = ({ data }) => {
+        if (data.type === 'READY') {
+          this._worker.onmessage = null; // hand off to full handler below
+          resolve();
+        } else if (data.type === 'ERROR') {
+          reject(new Error(data.payload.message));
+        }
+      };
+      this._worker.postMessage({ cmd: 'INIT' });
+    });
   }
 
-  /** Free current model without destroying the WASM engine. */
-  closeModel() {
-    if (this._modelID !== null) {
-      try { this._api.CloseModel(this._modelID); } catch (_) {}
-      this._modelID = null;
-    }
-    // Dispose cached materials (will be recreated for the next model)
-    for (const mat of this._matCache.values()) mat.dispose();
+  /** Dispose materials and the worker (call on page unload or reset). */
+  dispose() {
+    if (this._worker) { this._worker.terminate(); this._worker = null; }
+    for (const m of this._matCache.values()) m.dispose();
     this._matCache.clear();
-    this._typeMap.clear();
-    this._idToType.clear();
-    this._idToName.clear();
+    this._labelToIDs.clear();
   }
 
-  // ── Main entry point ───────────────────────────────────────────────────
+  // ── Main load pipeline ───────────────────────────────────────────────────────
 
   /**
-   * Parse an ArrayBuffer containing an IFC file.
-   * @param {ArrayBuffer}   buffer
-   * @param {Function}      onProgress  (fraction: 0–1, label: string) => void
-   * @returns {{ meshes: THREE.Mesh[], metadata: object, categories: object[] }}
+   * Parse an IFC ArrayBuffer using the background worker, building Three.js meshes
+   * as geometry batches arrive (progressive rendering).
+   *
+   * @param {ArrayBuffer}  buffer
+   * @param {Function}     onMesh      (mesh: THREE.Mesh) => void
+   * @param {Function}     onProgress  (f: 0-1, label: string) => void
+   * @returns {Promise<{ metadata, categories }>}
    */
-  async load(buffer, onProgress = () => {}) {
-    this.closeModel();
+  load(buffer, { onMesh, onProgress }) {
+    return new Promise((resolve, reject) => {
+      // Dispose previous run's materials
+      for (const m of this._matCache.values()) m.dispose();
+      this._matCache.clear();
+      this._labelToIDs.clear();
 
-    onProgress(0.02, 'Opening IFC model…');
+      let resolvedMeta = null;
 
-    const data = new Uint8Array(buffer);
-    this._modelID = this._api.OpenModel(data, {
-      COORDINATE_TO_ORIGIN: true,   // auto-centre large coordinates
-      USE_FAST_BOOLS:       false,  // more robust boolean operations
+      this._worker.onmessage = ({ data }) => {
+        const { type, payload } = data;
+
+        switch (type) {
+          case 'PROGRESS':
+            onProgress?.(payload.f, payload.label);
+            break;
+
+          case 'GEOMETRY_BATCH':
+            for (const entry of payload.meshes) {
+              const mesh = this._entryToMesh(entry);
+              if (mesh) onMesh?.(mesh);
+            }
+            onProgress?.(payload.f, `Processing… ${payload.done} / ${payload.total}`);
+            break;
+
+          case 'METADATA':
+            resolvedMeta = payload.meta;
+            break;
+
+          case 'COMPLETE':
+            onProgress?.(1.0, 'Done');
+            resolve({
+              metadata:   resolvedMeta,
+              categories: this._buildCategories(),
+            });
+            break;
+
+          case 'ERROR':
+            reject(new Error(payload.message));
+            break;
+        }
+      };
+
+      // Transfer buffer ownership to the worker (zero-copy)
+      this._worker.postMessage({ cmd: 'LOAD', payload: { buffer } }, [buffer]);
     });
-
-    onProgress(0.08, 'Reading element types…');
-    await this._buildTypeMaps();
-
-    onProgress(0.15, 'Extracting geometry…');
-    const meshes = this._streamGeometry(onProgress);
-
-    onProgress(0.98, 'Collecting metadata…');
-    const metadata   = this._readMetadata();
-    const categories = this._buildCategories();
-
-    onProgress(1.0, 'Done');
-    return { meshes, metadata, categories };
   }
 
-  // ── Type / Name maps ───────────────────────────────────────────────────
+  // ── Geometry conversion (main thread) ────────────────────────────────────────
 
-  _buildTypeMaps() {
-    for (const cat of CATEGORIES) {
-      const typeConst = WebIFC[cat.key];
-      if (typeConst === undefined) continue;
+  _entryToMesh(entry) {
+    const { eID, label, positions, normals, indices, matrix, color } = entry;
 
-      const ids = this._api.GetLineIDsWithType(this._modelID, typeConst);
-      const set = new Set();
-      for (let i = 0; i < ids.size(); i++) {
-        const id = ids.get(i);
-        set.add(id);
-        // Map id to the canonical label (walls share a label)
-        if (!this._idToType.has(id)) this._idToType.set(id, cat.label);
-      }
-      if (set.size === 0) continue;
+    // Register in category map
+    if (!this._labelToIDs.has(label)) this._labelToIDs.set(label, new Set());
+    this._labelToIDs.get(label).add(eID);
 
-      // Merge duplicate labels (e.g. IFCWALL + IFCWALLSTANDARDCASE → Walls)
-      const existing = [...this._typeMap.entries()].find(([k]) => k === cat.label);
-      if (existing) {
-        for (const id of set) existing[1].add(id);
-      } else {
-        this._typeMap.set(cat.label, set);
-      }
-    }
+    // Build geometry — transforms are baked by the worker but the matrix must
+    // still be applied in the main thread for correct world-space raycasting
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('normal',   new THREE.BufferAttribute(normals,   3));
+    geo.setIndex(new THREE.BufferAttribute(indices, 1));
+    geo.applyMatrix4(new THREE.Matrix4().fromArray(matrix));
 
-    // Collect element names (best-effort — may not exist for all types)
-    for (const [, ids] of this._typeMap) {
-      for (const id of ids) {
-        try {
-          const line = this._api.GetLine(this._modelID, id, false);
-          const name = line?.Name?.value;
-          if (name) this._idToName.set(id, name);
-        } catch (_) {}
-      }
-    }
-  }
-
-  // ── Geometry streaming ─────────────────────────────────────────────────
-
-  /**
-   * Walks every IFC mesh via StreamAllMeshes and builds Three.js Mesh objects.
-   * One THREE.Mesh per placed geometry (for raycasting granularity).
-   */
-  _streamGeometry(onProgress) {
-    const meshes = [];
-
-    // Pre-count so we can report progress (StreamAllMeshes is synchronous)
-    let total = 0;
-    this._api.StreamAllMeshes(this._modelID, () => { total++; });
-
-    let done = 0;
-    const progressBase = 0.15;
-    const progressRange = 0.80;
-
-    this._api.StreamAllMeshes(this._modelID, (ifcMesh) => {
-      const expressID = ifcMesh.expressID;
-      const placed    = ifcMesh.geometries;
-
-      for (let i = 0; i < placed.size(); i++) {
-        const pg = placed.get(i);
-        const threeMesh = this._placedToMesh(pg, expressID);
-        if (threeMesh) meshes.push(threeMesh);
-      }
-
-      done++;
-      if (total > 0 && done % 50 === 0) {
-        const frac = progressBase + (done / total) * progressRange;
-        onProgress(frac, `Processing elements… ${done} / ${total}`);
-      }
-    });
-
-    return meshes;
-  }
-
-  /** Convert one placed geometry entry into a THREE.Mesh. */
-  _placedToMesh(pg, expressID) {
-    const { geometryExpressID, flatTransformation, color } = pg;
-
-    // Fetch raw vertex/index data from WASM heap
-    const wGeom = this._api.GetGeometry(this._modelID, geometryExpressID);
-    const verts   = this._api.GetVertexArray(wGeom.GetVertexData(), wGeom.GetVertexDataSize());
-    const indices = this._api.GetIndexArray(wGeom.GetIndexData(), wGeom.GetIndexDataSize());
-    wGeom.delete(); // free WASM-side geometry immediately
-
-    if (!verts || !indices || verts.length === 0 || indices.length === 0) return null;
-
-    const geometry = this._buildGeometry(verts, indices, flatTransformation);
-    const material = this._getOrCreateMaterial(color);
-
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.userData.expressID = expressID;
-    mesh.userData.typeName  = this._idToType.get(expressID) ?? 'Other';
-    mesh.matrixAutoUpdate   = false; // geometry already world-transformed
+    const mat  = this._getMaterial(color, label);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.userData.expressID = eID;
+    mesh.userData.label     = label;
+    mesh.matrixAutoUpdate   = false;
     mesh.updateMatrix();
 
     return mesh;
   }
 
-  /**
-   * Build a BufferGeometry from web-ifc's interleaved float array.
-   * web-ifc vertex layout: [x, y, z, nx, ny, nz, …]
-   * The placement transform is baked in so raycasting works without matrix math.
-   */
-  _buildGeometry(verts, indices, flatTransformation) {
-    const vertCount = verts.length / VERTEX_STRIDE;
-    const positions = new Float32Array(vertCount * 3);
-    const normals   = new Float32Array(vertCount * 3);
+  // ── Material cache ────────────────────────────────────────────────────────────
 
-    for (let i = 0; i < vertCount; i++) {
-      const base = i * VERTEX_STRIDE;
-      positions[i * 3]     = verts[base];
-      positions[i * 3 + 1] = verts[base + 1];
-      positions[i * 3 + 2] = verts[base + 2];
-      normals[i * 3]       = verts[base + 3];
-      normals[i * 3 + 1]   = verts[base + 4];
-      normals[i * 3 + 2]   = verts[base + 5];
-    }
+  _getMaterial(color, label) {
+    // IfcSpace → forced transparent blue regardless of IFC-defined colour
+    const c = label === 'Spaces' ? SPACE_COLOR : color;
 
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geo.setAttribute('normal',   new THREE.BufferAttribute(normals,   3));
-    geo.setIndex(new THREE.BufferAttribute(new Uint32Array(indices), 1));
-
-    // Bake the placement transform into vertex positions
-    const matrix = new THREE.Matrix4().fromArray(flatTransformation);
-    geo.applyMatrix4(matrix);
-
-    return geo;
-  }
-
-  // ── Material cache ─────────────────────────────────────────────────────
-
-  _colorKey(c) {
-    // Round to 2 decimal places to maximise cache hits while preserving visual fidelity
-    return `${c.x.toFixed(2)},${c.y.toFixed(2)},${c.z.toFixed(2)},${c.w.toFixed(2)}`;
-  }
-
-  _getOrCreateMaterial(color) {
-    const key = this._colorKey(color);
+    const key = `${c.r.toFixed(2)},${c.g.toFixed(2)},${c.b.toFixed(2)},${c.a.toFixed(2)}`;
     if (this._matCache.has(key)) return this._matCache.get(key);
 
     const mat = new THREE.MeshLambertMaterial({
-      color:       new THREE.Color(color.x, color.y, color.z),
-      transparent: color.w < 0.98,
-      opacity:     color.w,
-      side:        THREE.DoubleSide,
+      color:       new THREE.Color(c.r, c.g, c.b),
+      transparent: c.a < 0.98,
+      opacity:     Math.max(c.a, label === 'Spaces' ? 0.08 : 0.05),
+      side:        label === 'Spaces' ? THREE.BackSide : THREE.DoubleSide,
+      depthWrite:  c.a >= 0.95,
     });
     this._matCache.set(key, mat);
     return mat;
   }
 
-  // ── Metadata ───────────────────────────────────────────────────────────
+  // ── Category data (for filter panel) ─────────────────────────────────────────
 
-  _readMetadata() {
-    const meta = {
-      projectName:  'Unknown',
-      description:  '',
-      schema:       '',
-      elementCount: 0,
-    };
-
-    try {
-      const ids = this._api.GetLineIDsWithType(this._modelID, WebIFC.IFCPROJECT);
-      if (ids.size() > 0) {
-        const proj       = this._api.GetLine(this._modelID, ids.get(0), false);
-        meta.projectName = proj?.Name?.value        ?? 'Unknown';
-        meta.description = proj?.Description?.value ?? '';
-        meta.schema      = proj?.GlobalId?.value    ?? '';
-      }
-    } catch (_) {}
-
-    // Total known-typed elements
-    for (const [, set] of this._typeMap) meta.elementCount += set.size;
-    return meta;
-  }
-
-  /** Build the categories array used by the UI filter panel. */
   _buildCategories() {
-    const out = [];
-    for (const [label, ids] of this._typeMap) {
+    const cats = [];
+    for (const [label, ids] of this._labelToIDs) {
       if (ids.size === 0) continue;
-      const catDef = CATEGORIES.find(c => c.label === label);
-      out.push({
+      cats.push({
         label,
-        color: catDef?.color ?? '#888888',
-        ids,          // Set<expressID> — shared reference (not copied)
-        count: ids.size,
+        color:   CATEGORY_COLORS[label] ?? CATEGORY_COLORS['Other'],
+        ids,           // Set<expressID> — live reference
+        count:   ids.size,
         visible: true,
       });
     }
-    // Sort largest-first so the filter list is ordered by prevalence
-    out.sort((a, b) => b.count - a.count);
-    return out;
+    return cats.sort((a, b) => b.count - a.count);
   }
 
-  // ── Element info (for selection panel) ────────────────────────────────
+  // ── Element properties (on-demand) ────────────────────────────────────────────
 
   /**
+   * Request IFC properties for the selected element from the worker.
    * @param {number} expressID
-   * @returns {{ expressID, typeName, name, properties: object }}
+   * @returns {Promise<object>}
    */
   getElementInfo(expressID) {
-    const info = {
-      expressID,
-      typeName:   this._idToType.get(expressID) ?? 'Unknown',
-      name:       this._idToName.get(expressID) ?? `Element #${expressID}`,
-      properties: {},
-    };
-
-    // Best-effort property read — GetLine may fail for some entities
-    try {
-      const line = this._api.GetLine(this._modelID, expressID, false);
-      if (line) {
-        if (line.Tag?.value)         info.properties['Tag']         = line.Tag.value;
-        if (line.Description?.value) info.properties['Description'] = line.Description.value;
-        if (line.ObjectType?.value)  info.properties['Object Type'] = line.ObjectType.value;
-        if (line.GlobalId?.value)    info.properties['GlobalId']    = line.GlobalId.value;
-      }
-    } catch (_) {}
-
-    return info;
+    return new Promise((resolve) => {
+      // Stash the previous message handler and restore it after receiving ELEMENT_PROPS
+      const prev = this._worker.onmessage;
+      this._worker.onmessage = ({ data }) => {
+        if (data.type === 'ELEMENT_PROPS') {
+          this._worker.onmessage = prev;
+          resolve(data.payload.info);
+        } else {
+          // Re-route other messages to the previous handler while waiting
+          prev?.({ data });
+        }
+      };
+      this._worker.postMessage({ cmd: 'GET_PROPS', payload: { expressID } });
+    });
   }
 }
